@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: Call the Kubernetes redeploy endpoint (disable for the first image publication)
+        description: Deploy the published image through k8s-ci
         type: boolean
         default: true
 
@@ -48,48 +48,50 @@ jobs:
             ghcr.io/pec1985/family-bank:latest
             ghcr.io/pec1985/family-bank:${{ github.sha }}
 
-      - name: Check deployment configuration
-        id: deployment
+      - name: Deploy through k8s-ci and wait for rollout
+        if: github.event_name != 'workflow_dispatch' || inputs.deploy
         env:
-          DEPLOY_WEBHOOK_TOKEN: ${{ secrets.FAMILY_BANK_DEPLOY_TOKEN }}
+          DEPLOY_URL: ${{ secrets.DEPLOY_URL }}
+          DEPLOY_APP_ID: ${{ secrets.DEPLOY_APP_ID }}
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          IMAGE: ghcr.io/pec1985/family-bank@${{ steps.build.outputs.digest }}
+          COMMIT_SHA: ${{ github.sha }}
+        shell: bash
         run: |
-          if [ -n "$DEPLOY_WEBHOOK_TOKEN" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Image published. Configure FAMILY_BANK_DEPLOY_TOKEN after the initial Kubernetes setup to enable redeployment."
-          fi
-
-      - name: Redeploy image in Kubernetes
-        if: steps.deployment.outputs.enabled == 'true' && (github.event_name != 'workflow_dispatch' || inputs.deploy)
-        env:
-          DEPLOY_WEBHOOK_TOKEN: ${{ secrets.FAMILY_BANK_DEPLOY_TOKEN }}
-          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
-          DEPLOY_URL: ${{ vars.FAMILY_BANK_DEPLOY_URL }}
-        run: |
-          test -n "$DEPLOY_WEBHOOK_TOKEN"
+          set -euo pipefail
           if [[ "$DEPLOY_URL" != https://* ]]; then
-            echo "::error::Configure FAMILY_BANK_DEPLOY_URL with the HTTPS URL of the deployment endpoint."
+            echo "::error::Configure the DEPLOY_URL repository secret with the HTTPS origin of k8s-ci."
             exit 1
           fi
-          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 --retry 3 \
-            --request POST \
-            --header "Authorization: Bearer $DEPLOY_WEBHOOK_TOKEN" \
-            --header "Content-Type: application/json" \
-            --data "{\"image\":\"ghcr.io/pec1985/family-bank@$IMAGE_DIGEST\"}" \
-            "$DEPLOY_URL"
-          echo "Waiting for the new image to become available..."
-          for attempt in $(seq 1 60); do
-            if status=$(curl --fail --silent --connect-timeout 5 --max-time 10 \
-              --header "Authorization: Bearer $DEPLOY_WEBHOOK_TOKEN" \
-              "$DEPLOY_URL"); then
-              if jq --exit-status --arg image "ghcr.io/pec1985/family-bank@$IMAGE_DIGEST" \
-                '.image == $image and .ready == true' <<< "$status" >/dev/null; then
-                echo "Deployment is ready."
-                exit 0
-              fi
-            fi
+          if [[ -z "$DEPLOY_APP_ID" ]]; then
+            echo "::error::Configure the DEPLOY_APP_ID repository secret with the Family Bank app ID from k8s-ci."
+            exit 1
+          fi
+          if [[ -z "$DEPLOY_TOKEN" ]]; then
+            echo "::error::Configure the DEPLOY_TOKEN repository secret with the app token from k8s-ci."
+            exit 1
+          fi
+
+          payload=$(jq -n --arg image "$IMAGE" --arg sha "$COMMIT_SHA" '{image:$image,commitSha:$sha}')
+          response=$(curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+            -H "Authorization: Bearer $DEPLOY_TOKEN" -H 'Content-Type: application/json' \
+            --data "$payload" "$DEPLOY_URL/api/apps/$DEPLOY_APP_ID/deploy")
+          deployment_id=$(jq -er '.id' <<< "$response")
+
+          for attempt in $(seq 1 150); do
+            result=$(curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 30 \
+              -H "Authorization: Bearer $DEPLOY_TOKEN" \
+              "$DEPLOY_URL/api/deployments/$deployment_id")
+            status=$(jq -r '.status' <<< "$result")
+            echo "Deployment $deployment_id: $status"
+            case "$status" in
+              succeeded) exit 0 ;;
+              failed)
+                jq -r '.message // "Deployment failed."' <<< "$result"
+                exit 1
+                ;;
+            esac
             sleep 5
           done
-          echo "::error::Deployment did not become ready. Inspect the Kubernetes deployment and roll back if necessary."
+          echo '::error::Timed out waiting for the k8s-ci rollout.'
           exit 1

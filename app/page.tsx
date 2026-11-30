@@ -71,11 +71,16 @@ export default function Home() {
     [codeOpen, setCodeOpen] = useState(false),
     [selected, setSelected] = useState<Task | null>(null),
     [investOpen, setInvestOpen] = useState(false),
+    [withdrawOpen, setWithdrawOpen] = useState(false),
+    [withdrawPinOpen, setWithdrawPinOpen] = useState(false),
     [customOpen, setCustomOpen] = useState(false);
   const [username, setUsername] = useState(''),
     [password, setPassword] = useState(''),
     [code, setCode] = useState(''),
     [amount, setAmount] = useState(''),
+    [withdrawAmount, setWithdrawAmount] = useState(''),
+    [withdrawSource, setWithdrawSource] = useState<'cash' | 'investment'>('cash'),
+    [withdrawPin, setWithdrawPin] = useState(''),
     [customTitle, setCustomTitle] = useState(''),
     [customAmount, setCustomAmount] = useState(''),
     [customEmoji, setCustomEmoji] = useState('✨'),
@@ -242,6 +247,28 @@ export default function Home() {
     }
     setInvestOpen(false);
     setAmount('');
+    await refresh();
+  };
+  const withdraw = async (pin: string) => {
+    if (!member) return;
+    setBusy(true);
+    setError('');
+    const r = await fetch(`/api/members/${member.id}/withdraw`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount: withdrawAmount, source: withdrawSource, pin }),
+    });
+    const d = await r.json();
+    setBusy(false);
+    if (!r.ok) {
+      setError(d.error);
+      setWithdrawPin('');
+      return;
+    }
+    setWithdrawOpen(false);
+    setWithdrawPinOpen(false);
+    setWithdrawAmount('');
+    setWithdrawPin('');
     await refresh();
   };
   const submitPin = async (action: () => Promise<void>) => {
@@ -688,6 +715,18 @@ export default function Home() {
                 >
                   Invertir para una meta
                 </Button>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={() => {
+                    setWithdrawAmount('');
+                    setWithdrawSource('cash');
+                    setError('');
+                    setWithdrawOpen(true);
+                  }}
+                >
+                  Sacar Dinero
+                </Button>
               </Card>
               <div className="history-head">
                 <Typography fontWeight={800}>Actividad reciente</Typography>
@@ -959,6 +998,72 @@ export default function Home() {
           </Button>
         </DialogActions>
       </Dialog>
+      <Dialog
+        open={withdrawOpen}
+        onClose={() => setWithdrawOpen(false)}
+        fullWidth
+        PaperProps={{ className: 'rounded-dialog' }}
+      >
+        <DialogTitle>Sacar Dinero</DialogTitle>
+        <DialogContent>
+          <Typography color="text.secondary" sx={{ mb: 2 }}>
+            Elige de dónde sacar el dinero. Disponible: {money(
+              withdrawSource === 'cash' ? member?.cashCents || 0 : member?.investmentCents || 0,
+            )}.
+          </Typography>
+          <FormControl fullWidth sx={{ mb: 2 }}>
+            <InputLabel id="withdraw-source-label">Origen</InputLabel>
+            <Select
+              labelId="withdraw-source-label"
+              label="Origen"
+              value={withdrawSource}
+              onChange={(e) => setWithdrawSource(e.target.value as 'cash' | 'investment')}
+            >
+              <MenuItem value="cash">Efectivo</MenuItem>
+              <MenuItem value="investment">Invertido</MenuItem>
+            </Select>
+          </FormControl>
+          <TextField
+            autoFocus
+            label="Cantidad (€)"
+            type="number"
+            inputProps={{
+              min: 0.01,
+              max: ((withdrawSource === 'cash' ? member?.cashCents : member?.investmentCents) || 0) / 100,
+              step: 0.01,
+            }}
+            value={withdrawAmount}
+            onChange={(e) => setWithdrawAmount(e.target.value)}
+            fullWidth
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setWithdrawOpen(false)}>Cancelar</Button>
+          <Button
+            variant="contained"
+            disabled={busy || !Number.isFinite(Number(withdrawAmount)) || Number(withdrawAmount) <= 0 || Math.round(Number(withdrawAmount) * 100) > ((withdrawSource === 'cash' ? member?.cashCents : member?.investmentCents) || 0)}
+            onClick={() => {
+              setError('');
+              setWithdrawPin('');
+              setWithdrawPinOpen(true);
+            }}
+          >
+            Continuar
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <PinDialog
+        open={withdrawPinOpen}
+        title="Aprobación de adulto 🔒"
+        value={withdrawPin}
+        onChange={setWithdrawPin}
+        onComplete={(pin) => void submitPin(() => withdraw(pin))}
+        onClose={() => setWithdrawPinOpen(false)}
+        busy={busy}
+        error={error}
+      >
+        Introduce el PIN del adulto para sacar {withdrawAmount ? money(Math.round(Number(withdrawAmount) * 100)) : ''} de {member?.name}.
+      </PinDialog>
       <TaskDialog
         member={taskMember}
         tasks={tasks}

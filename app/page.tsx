@@ -29,6 +29,8 @@ import {
   Tab,
   Tabs,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -79,6 +81,7 @@ export default function Home() {
     [code, setCode] = useState(''),
     [amount, setAmount] = useState(''),
     [withdrawAmount, setWithdrawAmount] = useState(''),
+    [withdrawDescription, setWithdrawDescription] = useState(''),
     [withdrawSource, setWithdrawSource] = useState<'cash' | 'investment'>('cash'),
     [withdrawPin, setWithdrawPin] = useState(''),
     [customTitle, setCustomTitle] = useState(''),
@@ -256,7 +259,12 @@ export default function Home() {
     const r = await fetch(`/api/members/${member.id}/withdraw`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount: withdrawAmount, source: withdrawSource, pin }),
+      body: JSON.stringify({
+        amount: withdrawAmount,
+        source: withdrawSource,
+        description: withdrawDescription,
+        pin,
+      }),
     });
     const d = await r.json();
     setBusy(false);
@@ -268,6 +276,7 @@ export default function Home() {
     setWithdrawOpen(false);
     setWithdrawPinOpen(false);
     setWithdrawAmount('');
+    setWithdrawDescription('');
     setWithdrawPin('');
     await refresh();
   };
@@ -1011,18 +1020,21 @@ export default function Home() {
               withdrawSource === 'cash' ? member?.cashCents || 0 : member?.investmentCents || 0,
             )}.
           </Typography>
-          <FormControl fullWidth sx={{ mb: 2 }}>
-            <InputLabel id="withdraw-source-label">Origen</InputLabel>
-            <Select
-              labelId="withdraw-source-label"
-              label="Origen"
-              value={withdrawSource}
-              onChange={(e) => setWithdrawSource(e.target.value as 'cash' | 'investment')}
-            >
-              <MenuItem value="cash">Efectivo</MenuItem>
-              <MenuItem value="investment">Invertido</MenuItem>
-            </Select>
-          </FormControl>
+          <Typography variant="body2" fontWeight={700} sx={{ mb: 1 }}>
+            Origen del dinero
+          </Typography>
+          <ToggleButtonGroup
+            exclusive
+            fullWidth
+            value={withdrawSource}
+            onChange={(_, value: 'cash' | 'investment' | null) => {
+              if (value) setWithdrawSource(value);
+            }}
+            sx={{ mb: 2 }}
+          >
+            <ToggleButton value="cash">💵 Efectivo</ToggleButton>
+            <ToggleButton value="investment">📈 Invertido</ToggleButton>
+          </ToggleButtonGroup>
           <TextField
             autoFocus
             label="Cantidad (€)"
@@ -1035,6 +1047,14 @@ export default function Home() {
             value={withdrawAmount}
             onChange={(e) => setWithdrawAmount(e.target.value)}
             fullWidth
+          />
+          <TextField
+            label="Descripción (opcional)"
+            value={withdrawDescription}
+            onChange={(e) => setWithdrawDescription(e.target.value.slice(0, 200))}
+            inputProps={{ maxLength: 200 }}
+            fullWidth
+            sx={{ mt: 2 }}
           />
         </DialogContent>
         <DialogActions>

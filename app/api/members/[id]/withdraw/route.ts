@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import db from '@/lib/db';
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  let body: { amount?: unknown; source?: unknown; pin?: unknown };
+  let body: { amount?: unknown; source?: unknown; pin?: unknown; description?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -14,6 +14,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: 'Indica una cantidad válida.' }, { status: 400 });
   if (body.source !== 'cash' && body.source !== 'investment')
     return NextResponse.json({ error: 'Elige efectivo o invertido.' }, { status: 400 });
+  if (
+    body.description !== undefined &&
+    (typeof body.description !== 'string' || body.description.trim().length > 200)
+  )
+    return NextResponse.json({ error: 'La descripción no puede superar 200 caracteres.' }, { status: 400 });
 
   const setting = db.prepare("SELECT value FROM app_settings WHERE key='secret_pin'").get() as
     | { value: string }
@@ -56,9 +61,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       }
     }
     const label = body.source === 'cash' ? 'efectivo' : 'invertido';
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
+    const note = description ? `Retirada de ${label}: ${description}` : `Retirada de ${label}`;
     db.prepare(
       "INSERT INTO transactions (member_id,kind,amount_cents,note) VALUES (?,'cash_out',?,?)",
-    ).run(id, -cents, `Retirada de ${label}`);
+    ).run(id, -cents, note);
     return { ok: true };
   })();
 
